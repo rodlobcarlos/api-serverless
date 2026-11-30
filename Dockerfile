@@ -10,7 +10,7 @@ WORKDIR /app
 
 COPY requirements.txt .
 
-RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir --prefix=/install -r requirements.txt
 
 # Create a final image with only the necessary files and dependencies
 FROM python:3.12-slim as final
@@ -27,11 +27,11 @@ RUN apt-get update && apt-get upgrade -y --no-install-recommends \
 WORKDIR /app
 
 # Copy the installed dependencies from the builder stage and the application code
-COPY --from=builder /home/appuser/.local /home/appuser/.local
+COPY --from=builder /install /usr/local
 COPY --chown=10001:10001 . .
 
 # Configure enviroment variables and path
-ENV PATH="/home/appuser/.local/bin:$PATH" \
+ENV PATH="/usr/local/bin:$PATH" \
     PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1
 
@@ -40,4 +40,4 @@ USER 10001
 
 EXPOSE 8000
 
-CMD [ "uvicorn", "app.src.main", "--host", "0.0.0.0", "--port", "8000" ]
+CMD [ "uvicorn", "app.src.main:app", "--host", "0.0.0.0", "--port", "8000" ]
