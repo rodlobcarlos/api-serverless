@@ -1,0 +1,12 @@
+# Copia este archivo a terraform.tfvars (o usa -var / -var-file) y ajusta los valores.
+# No subas terraform.tfvars con secretos reales al repositorio.
+
+project_name    = "api-serverless"
+environment     = "dev"
+location        = "westeurope"
+container_image = "ghcr.io/<tu-owner>/api-serverless:latest"
+app_version     = "1.0.0"
+
+# Se guarda en Key Vault y se inyecta en la app como API_SECRET_KEY.
+# Nota de aprendizaje: al pasarlo como variable de Terraform, el valor puede quedar en el state.
+api_secret_value = "cambia-este-valor"

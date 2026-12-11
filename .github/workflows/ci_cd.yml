@@ -1,106 +1,153 @@
-name: ci/cd pipeline
+name: CI/CD Pipeline
 
-on: 
+on:
   push:
-    branches: [ 'main' ]
+    branches: ["main"]
   pull_request:
-    branches: [ 'main' ]
+    branches: ["main"]
+  workflow_dispatch:
 
 env:
   REGISTRY: ghcr.io
   IMAGE_NAME: ${{ github.repository }}
-  LOCAL_IMAGE: api-serverless:latest
+  # Tag determinista para desplegar exactamente la imagen construida en este commit
+  IMAGE_TAG: sha-${{ github.sha }}
 
 permissions:
-  packages: write
-  contents: write
+  contents: read
 
-# ---------------------------------------
-  # Job about unit tests
-# ---------------------------------------
 jobs:
+  # ---------------------------------------
+  # Tests unitarios (pytest)
+  # ---------------------------------------
   test:
+    name: Test (pytest)
     runs-on: ubuntu-24.04
-    name: App test with pytest
 
     steps:
-      - name: Download code
+      - name: Checkout código
         uses: actions/checkout@v4
 
-      - name: Set up python
-        uses: actions/setup-python@v4
+      - name: Configurar Python
+        uses: actions/setup-python@v5
         with:
-          version: '3.12.x'
+          python-version: "3.12"
           cache: pip
 
-      - name: Install dependences
-        run: | 
+      - name: Instalar dependencias
+        run: |
           python -m pip install --upgrade pip
           pip install --no-cache-dir -r requirements.txt
-          pip install --no-cache-dir pytest httpx
 
-      - name: Testing
-        run: | 
-          python -m pytest -v
+      - name: Ejecutar tests
+        run: python -m pytest -v
 
-# ---------------------------------------------------------
-  # Job about build container, image scan and push on GHCR
-# ---------------------------------------------------------
+  # ---------------------------------------------------------
+  # Build + scan de seguridad + push a GHCR
+  # ---------------------------------------------------------
   build-and-scan-image:
-    name: Build, Scan and Publish Image
+    name: Build, Scan y Push (GHCR)
     runs-on: ubuntu-24.04
     needs: [test]
+    permissions:
+      contents: read
+      packages: write
 
-    steps: 
-      - name: Checkout code
+    steps:
+      - name: Checkout código
         uses: actions/checkout@v4
 
-      - name: Set up Docker buildx
+      - name: Configurar Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      - name: Log in to GitHub Container Registry (GHCR)
-        if: github.event_name == 'push'
-        uses: docker/login-action@v3
-        with:
-           registry: ${{ env.REGISTRY }}
-           username: ${{ github.actor }}
-           password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Extract metadata (lags, labels) for Docker
+      - name: Extraer metadatos de imagen (tags/labels)
         id: meta
         uses: docker/metadata-action@v5
-        with: 
+        with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
           tags: |
-            type=sha,prefix=,format=short
             type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
+            type=raw,value=${{ env.IMAGE_TAG }}
 
-      - name: Build Docker image locally (for scanning)
+      # Construimos la imagen localmente para escanearla antes de publicarla.
+      - name: Build local para escaneo
         uses: docker/build-push-action@v6
         with:
           context: .
           file: Dockerfile
           load: true
-          tags: ${{ env.LOCAL_IMAGE }}
+          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ env.IMAGE_TAG }}
+          labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      - name: Run Trivy scanner on Container Image
-        uses: aquasecurity/trivy-action@master
+      - name: Escaneo de vulnerabilidades (Trivy)
+        uses: aquasecurity/trivy-action@0.28.0
         with:
-          image-ref: ${{ env.LOCAL_IMAGE }}
-          format: "table"
+          image-ref: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ env.IMAGE_TAG }}
+          format: table
           exit-code: "1"
-          severity: "CRITICAL,HIGH"
-          ignore-unfixed: true 
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
 
-      - name: Push Docker Images to GHCR
+      - name: Login en GHCR
+        if: github.event_name == 'push'
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Publica la imagen solo en push a main (no en pull requests).
+      - name: Push imagen a GHCR
         if: github.event_name == 'push'
         uses: docker/build-push-action@v6
-        with: 
+        with:
           context: .
           file: Dockerfile
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  # ---------------------------------------------------------
+  # Deploy a Azure Container Apps (OIDC, sin secretos estáticos)
+  # ---------------------------------------------------------
+  deploy:
+    name: Deploy a Azure Container Apps
+    runs-on: ubuntu-24.04
+    needs: [build-and-scan-image]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    permissions:
+      id-token: write
+      contents: read
+    env:
+      # Valores por defecto alineados con infra/ (puedes sobreescribirlos con Variables de GitHub)
+      AZURE_RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP || 'rg-api-serverless-dev' }}
+      AZURE_CONTAINERAPP_NAME: ${{ vars.AZURE_CONTAINERAPP_NAME || 'ca-api-serverless-dev' }}
+
+    steps:
+      - name: Login en Azure (OIDC)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Desplegar nueva revisión en Container Apps
+        run: |
+          az containerapp update \
+            --name "$AZURE_CONTAINERAPP_NAME" \
+            --resource-group "$AZURE_RESOURCE_GROUP" \
+            --image "${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ env.IMAGE_TAG }}"
+
+      - name: Mostrar URL de la app
+        run: |
+          FQDN=$(az containerapp show \
+            --name "$AZURE_CONTAINERAPP_NAME" \
+            --resource-group "$AZURE_RESOURCE_GROUP" \
+            --query "properties.configuration.ingress.fqdn" \
+            -o tsv)
+          echo "App URL: https://$FQDN"
+          echo "Health:  https://$FQDN/healthz"
