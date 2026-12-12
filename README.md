@@ -195,4 +195,3 @@ En `Settings > Secrets and variables > Actions` configura:
 
 - Añadir entorno de staging/prod con variables separadas
 - Mejorar observabilidad (alertas, dashboards, logs)
-- Añadir validaciones de formato/lint (ruff/black) en CI
