@@ -39,3 +39,6 @@ coverage/
 *.tfstate
 *.tfstate.*
 *.tfplan
+
+# Ruff
+.ruff_cache/
