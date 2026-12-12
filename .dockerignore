@@ -12,7 +12,13 @@ pnpm-debug.log*
 .env
 .env.*
 !.env.example
+.venv/
 
 coverage
 .nyc_output
 .serverless
+
+__pycache__/
+infra/.terraform/
+*.tfstate
+*.tfstate.*
