@@ -12,7 +12,7 @@ La app expone endpoints de salud, métricas y validación de secretos para demos
 - Despliegue serverless en **Azure Container Apps** (`min_replicas = 0`)
 - Gestión de secretos con **Azure Key Vault**
 - Infraestructura como código con **Terraform**
-- Base preparada para CI/CD con **GitHub Actions + OIDC** (sin secretos estáticos en el pipeline)
+- CI/CD con **GitHub Actions + OIDC** (tests, scan, push a GHCR y deploy a Azure Container Apps sin secretos estáticos)
 
 ## Estructura del repositorio
 
