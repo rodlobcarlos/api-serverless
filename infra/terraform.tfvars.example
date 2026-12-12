@@ -3,7 +3,7 @@
 
 project_name    = "api-serverless"
 environment     = "dev"
-location        = "westeurope"
+location        = "Spain Central"
 container_image = "ghcr.io/<tu-owner>/api-serverless:latest"
 app_version     = "1.0.0"
 
